@@ -4,4 +4,4 @@ This project extracts Chinese, Japanese, and Korean language packs from the offi
 
 ## Rights and Disclaimer
 
-These language packs and their contents are the property of JetBrains or their respective rights holders. This project is not affiliated with or endorsed by JetBrains. Before distributing these files, please verify the license terms and redistribution rights for the version you have downloaded; this project provides no guarantees regarding licensing or authorization. Alternatively, you can obtain official language packs directly from the [JetBrains Marketplace](https://plugins.jetbrains.com/).
+These language packs and their contents are the property of JetBrains or their respective rights holders. This project is not affiliated with or endorsed by JetBrains. Before distributing these files, please verify the license terms and redistribution rights for the version you have downloaded; this project provides no guarantees regarding licensing or authorization. 
