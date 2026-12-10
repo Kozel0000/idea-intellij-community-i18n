@@ -1,0 +1,99 @@
+name: Publish language packs
+
+on:
+  schedule:
+    - cron: '17 2 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: language-pack-release
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Find latest stable IntelliJ IDEA release
+        id: release
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 'https://data.services.jetbrains.com/products/releases?code=IIU&latest=true&type=release' -o metadata.json
+          version=$(jq -er '.IIU[0].version | select(type == "string" and length > 0)' metadata.json)
+          build=$(jq -er '.IIU[0].build | select(type == "string" and length > 0)' metadata.json)
+          url=$(jq -er '.IIU[0].downloads.linux.link | select(startswith("https://"))' metadata.json)
+          checksum=$(jq -er '.IIU[0].downloads.linux.checksumLink | select(startswith("https://"))' metadata.json)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+          echo "checksum=$checksum" >> "$GITHUB_OUTPUT"
+      - name: Check existing release assets
+        id: existing
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.release.outputs.version }}
+          BUILD: ${{ steps.release.outputs.build }}
+        run: |
+          set -euo pipefail
+          tag="idea-$VERSION-$BUILD"
+          status=$(curl -sS -o release.json -w '%{http_code}' \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H 'Accept: application/vnd.github+json' \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/releases/tags/$tag")
+          case "$status" in
+            200)
+              if jq -e '[.assets[] | select(.state == "uploaded") | .name] as $assets | ["localization-ja.zip", "localization-ko.zip", "localization-zh.zip", "SHA256SUMS"] | all(. as $name | $assets | index($name) != null)' release.json >/dev/null; then
+                echo 'complete=true' >> "$GITHUB_OUTPUT"
+              else
+                echo 'complete=false' >> "$GITHUB_OUTPUT"
+              fi
+              echo 'exists=true' >> "$GITHUB_OUTPUT"
+              ;;
+            404)
+              echo 'complete=false' >> "$GITHUB_OUTPUT"
+              echo 'exists=false' >> "$GITHUB_OUTPUT"
+              ;;
+            *) echo "GitHub API returned HTTP $status" >&2; exit 1 ;;
+          esac
+      - name: Install aria2
+        if: steps.existing.outputs.complete != 'true'
+        run: sudo apt-get update && sudo apt-get install -y aria2
+      - name: Download and verify upstream archive
+        if: steps.existing.outputs.complete != 'true'
+        env:
+          DOWNLOAD_URL: ${{ steps.release.outputs.url }}
+          CHECKSUM_URL: ${{ steps.release.outputs.checksum }}
+        run: |
+          set -euo pipefail
+          aria2c --max-connection-per-server=16 --split=16 --min-split-size=1M --max-tries=3 --retry-wait=5 --out=idea.tar.gz "$DOWNLOAD_URL"
+          curl -fsSL --retry 3 "$CHECKSUM_URL" -o upstream.sha256
+          expected=$(awk 'NR == 1 {print $1}' upstream.sha256)
+          [[ "$expected" =~ ^[a-fA-F0-9]{64}$ ]]
+          echo "$expected  idea.tar.gz" | sha256sum -c -
+      - name: Package plugins
+        if: steps.existing.outputs.complete != 'true'
+        run: |
+          set -euo pipefail
+          python3 extract_plugins.py idea.tar.gz dist
+          (cd dist && sha256sum localization-*.zip > SHA256SUMS)
+      - name: Publish release
+        if: steps.existing.outputs.complete != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.release.outputs.version }}
+          BUILD: ${{ steps.release.outputs.build }}
+          DOWNLOAD_URL: ${{ steps.release.outputs.url }}
+          RELEASE_EXISTS: ${{ steps.existing.outputs.exists }}
+        run: |
+          set -euo pipefail
+          tag="idea-$VERSION-$BUILD"
+          if [[ "$RELEASE_EXISTS" != 'true' ]]; then
+            gh release create "$tag" --target "$GITHUB_SHA" \
+              --title "IntelliJ IDEA $VERSION ($BUILD) language packs" \
+              --notes "Bundled language packs extracted from [IntelliJ IDEA $VERSION Linux]($DOWNLOAD_URL)."
+          fi
+          gh release upload "$tag" dist/localization-{ja,ko,zh}.zip dist/SHA256SUMS --clobber
