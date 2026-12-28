@@ -7,6 +7,8 @@ on:
 
 permissions:
   contents: write
+  pages: write
+  id-token: write
 
 concurrency:
   group: language-pack-release
@@ -97,3 +99,31 @@ jobs:
               --notes "Bundled language packs extracted from [IntelliJ IDEA $VERSION Linux]($DOWNLOAD_URL)."
           fi
           gh release upload "$tag" dist/localization-{ja,ko,zh}.zip dist/SHA256SUMS --clobber
+      - name: Download existing release assets
+        if: steps.existing.outputs.complete == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.release.outputs.version }}
+          BUILD: ${{ steps.release.outputs.build }}
+        run: |
+          mkdir -p dist
+          gh release download "idea-$VERSION-$BUILD" --dir dist --pattern 'localization-*.zip'
+      - name: Generate plugin repository
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+          BUILD: ${{ steps.release.outputs.build }}
+        run: |
+          python3 generate_repository.py dist "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/idea-$VERSION-$BUILD" site/updatePlugins.xml
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  deploy:
+    needs: publish
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/deploy-pages@v4
+        id: deployment
